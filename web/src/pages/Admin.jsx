@@ -7,6 +7,12 @@ import DeleteIcon from '@mui/icons-material/Delete';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 
+const digitalGameLabels = {
+    wires: 'Wire repair',
+    memory: 'Memory sequence',
+    asteroids: 'Asteroids'
+};
+
 function splitTaskLabel(label) {
     if (label && typeof label === 'object') {
         return {
@@ -15,6 +21,7 @@ function splitTaskLabel(label) {
             type: label.type || 'manual',
             qrCodes: Array.isArray(label.qrCodes) ? label.qrCodes : [],
             isbnCount: label.isbnCount || 1,
+            game: label.game || 'wires',
             id: label.id
         };
     }
@@ -29,7 +36,8 @@ function joinTaskLabel(task, room, type = 'manual', options = {}) {
         room: room.trim(),
         type,
         ...(type === 'qr' ? { qrCodes: options.qrCodes || [] } : {}),
-        ...(type === 'isbn' ? { isbnCount: Number(options.isbnCount) || 1 } : {})
+        ...(type === 'isbn' ? { isbnCount: Number(options.isbnCount) || 1 } : {}),
+        ...(type === 'digital' ? { game: options.game || 'wires' } : {})
     };
 }
 
@@ -53,6 +61,8 @@ function TaskCollectionEditor({
     setTaskLocation,
     taskType,
     setTaskType,
+    digitalGame,
+    setDigitalGame,
     taskCodes,
     setTaskCodes,
     isbnCount,
@@ -70,6 +80,10 @@ function TaskCollectionEditor({
     openQrGenerator
 }) {
     const selectedCollection = taskCollections.find((collection) => collection.id === selectedTaskCollectionId);
+    const stationRooms = [...new Set(tasks
+        .map((task) => splitTaskLabel(task))
+        .filter((task) => task.type === 'digital' && task.room)
+        .map((task) => task.room))];
 
     return (
         <Accordion sx={{ width: '100%', minWidth: 0 }}>
@@ -200,20 +214,52 @@ function TaskCollectionEditor({
                         )}
                     </Stack>
 
+                    {stationRooms.length > 0 && (
+                        <Paper variant="outlined" sx={{ p: 1.5 }}>
+                            <Stack spacing={1}>
+                                <Typography variant="subtitle1">Tablet stations</Typography>
+                                <Typography variant="body2" color="text.secondary">
+                                    Each link is fixed to one room. Open the matching link on its tablet and bookmark it.
+                                </Typography>
+                                <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                                    {stationRooms.map((room) => (
+                                        <Button
+                                            key={room}
+                                            component="a"
+                                            href={`/station?room=${encodeURIComponent(room)}`}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                            variant="outlined"
+                                        >
+                                            Open {room}
+                                        </Button>
+                                    ))}
+                                </Stack>
+                            </Stack>
+                        </Paper>
+                    )}
+
                     <Stack spacing={1}>
-                        <Typography variant="subtitle1">Add task</Typography>
+                        <Stack direction="row" justifyContent="space-between" alignItems="center">
+                            <Typography variant="subtitle1">Add task</Typography>
+                            <Button component="a" href="/station/demo" target="_blank" rel="noreferrer" variant="text">
+                                Preview tablet station
+                            </Button>
+                        </Stack>
                         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
                             <TextField label="Task" value={taskName} onChange={(event) => setTaskName(event.target.value)} fullWidth />
-                            <TextField label="Room (optional)" value={taskLocation} onChange={(event) => setTaskLocation(event.target.value)} fullWidth />
+                            <TextField label={taskType === 'digital' ? 'Room (required)' : 'Room (optional)'} value={taskLocation} onChange={(event) => setTaskLocation(event.target.value)} fullWidth />
                             <Button
                                 variant="contained"
+                                disabled={!taskName.trim() || (taskType === 'digital' && !taskLocation.trim())}
                                 onClick={() => {
                                     const name = taskName.trim();
                                     const room = taskLocation.trim();
                                     if (!name) return;
                                     updateSelectedCollectionTasks((current) => [...current, joinTaskLabel(name, room, taskType, {
                                         qrCodes: taskCodes.split(',').map((code) => code.trim()).filter(Boolean),
-                                        isbnCount
+                                        isbnCount,
+                                        game: digitalGame
                                     })]);
                                     setTaskName('');
                                     setTaskLocation('');
@@ -232,8 +278,24 @@ function TaskCollectionEditor({
                                     <MenuItem value="manual">Physical / self-confirmed</MenuItem>
                                     <MenuItem value="qr">QR action</MenuItem>
                                     <MenuItem value="isbn">ISBN collection</MenuItem>
+                                    <MenuItem value="digital">Digital / wire repair (tablet)</MenuItem>
                                 </Select>
                             </FormControl>
+                            {taskType === 'digital' && (
+                                <FormControl fullWidth>
+                                    <InputLabel id="digital-game-label">Tablet app</InputLabel>
+                                    <Select
+                                        labelId="digital-game-label"
+                                        label="Tablet app"
+                                        value={digitalGame}
+                                        onChange={(event) => setDigitalGame(event.target.value)}
+                                    >
+                                        <MenuItem value="wires">Connect wires</MenuItem>
+                                        <MenuItem value="memory">Repeat sequence</MenuItem>
+                                        <MenuItem value="asteroids">Clear asteroids</MenuItem>
+                                    </Select>
+                                </FormControl>
+                            )}
                             {taskType === 'qr' && <TextField label="Expected QR values (comma separated)" value={taskCodes} onChange={(event) => setTaskCodes(event.target.value)} fullWidth />}
                             {taskType === 'isbn' && <TextField label="ISBN count" value={isbnCount} onChange={(event) => setIsbnCount(event.target.value)} inputMode="numeric" fullWidth />}
                         </Stack>
@@ -257,7 +319,7 @@ function TaskCollectionEditor({
                                         </TableCell>
                                     </TableRow>
                                 ) : tasks.map((label, idx) => {
-                                    const { task, room, type, qrCodes, isbnCount: taskIsbnCount, id } = splitTaskLabel(label);
+                                    const { task, room, type, qrCodes, isbnCount: taskIsbnCount, game, id } = splitTaskLabel(label);
                                     return (
                                         <TableRow key={`${selectedTaskCollectionId}-${id || idx}`}>
                                             <TableCell>
@@ -267,7 +329,7 @@ function TaskCollectionEditor({
                                                     onChange={(event) => {
                                                         const nextTask = event.target.value;
                                                         updateSelectedCollectionTasks((current) => current.map((entry, entryIndex) =>
-                                                            entryIndex === idx ? joinTaskLabel(nextTask, room, type, { id, qrCodes, isbnCount: taskIsbnCount }) : entry
+                                                            entryIndex === idx ? joinTaskLabel(nextTask, room, type, { id, qrCodes, isbnCount: taskIsbnCount, game }) : entry
                                                         ));
                                                     }}
                                                     inputProps={{ maxLength: 200 }}
@@ -282,7 +344,7 @@ function TaskCollectionEditor({
                                                     onChange={(event) => {
                                                         const nextRoom = event.target.value;
                                                         updateSelectedCollectionTasks((current) => current.map((entry, entryIndex) =>
-                                                            entryIndex === idx ? joinTaskLabel(task, nextRoom, type, { id, qrCodes, isbnCount: taskIsbnCount }) : entry
+                                                            entryIndex === idx ? joinTaskLabel(task, nextRoom, type, { id, qrCodes, isbnCount: taskIsbnCount, game }) : entry
                                                         ));
                                                     }}
                                                     inputProps={{ maxLength: 64 }}
@@ -292,7 +354,7 @@ function TaskCollectionEditor({
                                             </TableCell>
                                             <TableCell>
                                                 <Stack direction="row" spacing={0.5} alignItems="center">
-                                                    <Chip size="small" label={type === 'isbn' ? `ISBN ×${taskIsbnCount}` : type === 'qr' ? `QR ×${qrCodes.length}` : 'Physical'} />
+                                                    <Chip size="small" label={type === 'isbn' ? `ISBN ×${taskIsbnCount}` : type === 'qr' ? `QR ×${qrCodes.length}` : type === 'digital' ? `Digital · ${digitalGameLabels[game] || game}` : 'Physical'} />
                                                     {type === 'qr' && (
                                                         <Button size="small" onClick={() => openQrGenerator(qrCodes, task)}>
                                                             QR codes
@@ -373,6 +435,7 @@ export default function Admin() {
     const [taskName, setTaskName] = useState('');
     const [taskLocation, setTaskLocation] = useState('');
     const [taskType, setTaskType] = useState('manual');
+    const [digitalGame, setDigitalGame] = useState('wires');
     const [taskCodes, setTaskCodes] = useState('');
     const [isbnCount, setIsbnCount] = useState('5');
     const [tasks, setTasks] = useState([]);
@@ -655,7 +718,7 @@ export default function Admin() {
             if (timeoutError || !response?.ok) {
                 const messages = {
                     'game-active': 'Collections cannot be changed while a game is in progress.',
-                    'invalid-collections': 'Check collection names and tasks. Names must be unique and tasks cannot be empty.',
+                    'invalid-collections': 'Check collection names and tasks. Names must be unique, tasks cannot be empty, and digital tasks need a room.',
                     'persistence-unavailable': 'The server could not save the task collections.'
                 };
                 setCollectionError(messages[response?.reason] || 'Could not save task collections. Check the connection and try again.');
@@ -1105,6 +1168,8 @@ export default function Admin() {
                         setTaskLocation={setTaskLocation}
                         taskType={taskType}
                         setTaskType={setTaskType}
+                        digitalGame={digitalGame}
+                        setDigitalGame={setDigitalGame}
                         taskCodes={taskCodes}
                         setTaskCodes={setTaskCodes}
                         isbnCount={isbnCount}

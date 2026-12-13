@@ -15,6 +15,12 @@ const { createJsonStore } = require('./json-store');
 const { createPushNotifier } = require('./push-notifications');
 const { calculateVotingResults } = require('./voting');
 const { distributeTasks } = require('./task-distribution');
+const {
+	getCurrentDayKey,
+	getAssignmentCountsForDay,
+	selectBalancedImpostors
+} = require('./impostor-fairness');
+const { createStationAuth, createDigitalChallenge, isCorrectDigitalSolution } = require('./station');
 
 function normalizeTask(task, index = 0) {
 	if (typeof task === 'string') {
@@ -32,7 +38,7 @@ function normalizeTask(task, index = 0) {
 			: crypto.randomUUID(),
 		label: typeof task?.label === 'string' ? task.label.trim() : '',
 		room: typeof task?.room === 'string' ? task.room.trim() : '',
-		type: ['manual', 'qr', 'isbn'].includes(task?.type) ? task.type : 'manual'
+		type: ['manual', 'qr', 'isbn', 'digital'].includes(task?.type) ? task.type : 'manual'
 	};
 	if (normalized.type === 'qr') {
 		normalized.qrCodes = Array.isArray(task.qrCodes)
@@ -40,6 +46,9 @@ function normalizeTask(task, index = 0) {
 			: [];
 	}
 	if (normalized.type === 'isbn') normalized.isbnCount = Math.max(1, Math.floor(Number(task.isbnCount) || 1));
+	if (normalized.type === 'digital') {
+		normalized.game = ['wires', 'memory', 'asteroids'].includes(task.game) ? task.game : 'wires';
+	}
 	return normalized;
 }
 
@@ -52,7 +61,10 @@ function isValidTask(task) {
 		normalized.label.length <= 200 &&
 		normalized.room.length <= 64 &&
 		(normalized.type !== 'qr' || (normalized.qrCodes.length >= 1 && normalized.qrCodes.length <= 20)) &&
-		(normalized.type !== 'isbn' || normalized.isbnCount <= 1000);
+		(normalized.type !== 'isbn' || normalized.isbnCount <= 1000) &&
+		(normalized.type !== 'digital' ||
+			(normalized.room.length > 0 && ['wires', 'memory', 'asteroids'].includes(normalized.game) &&
+				(task.game === undefined || ['wires', 'memory', 'asteroids'].includes(task.game))));
 }
 
 function taskKey(task) {
@@ -215,12 +227,16 @@ const N_IMPOSTORS = 1;
 const DEFAULT_TASKS_PER_PLAYER = N_TASKS;
 
 let taskProgress = Object.create(null);
+const stationAuth = createStationAuth();
+const stationLoginAttempts = new Map();
+const stationChallenges = new Map();
 let isMeeting = false;
 let meetingPhase = 'idle'; // 'idle' | 'discussion' | 'voting' | 'results'
 let meetingPhaseEndMs = 0;
 let meetingPhaseTimeout = null;
 let isGameActive = false;
 let impostorAssignmentCountsByAuth = Object.create(null);
+let impostorAssignmentCountDate = null;
 const DEFAULT_TASK_COLLECTION_ID = 'default';
 let taskCollections = [{
 	id: DEFAULT_TASK_COLLECTION_ID,
@@ -398,6 +414,157 @@ io.on('connection', socket => {
 			socket.emit('gamemaster-update', getGamemasterSnapshot());
 		}
 		console.log('[get-state]', { socketId: socket.id, auth: socketIdToAuth[socket.id], isMeeting, isGameActive, emergencyCooldownEndMs });
+	});
+
+	socket.on('station-pairing-code', acknowledge => {
+		const reply = typeof acknowledge === 'function' ? acknowledge : () => {};
+		const auth = socketIdToAuth[socket.id];
+		if (socket.handshake.query.role !== 'PLAYER' || !socket.data.playerId || !auth ||
+			!isGameActive || isMeeting || impostorAuths.has(auth) ||
+			(deadAuths.has(auth) && !deadPlayerCanAct(auth))) {
+			return reply({ ok: false, reason: 'unavailable' });
+		}
+		const pairing = stationAuth.createPairingCode(auth);
+		reply({ ok: true, ...pairing });
+	});
+
+	socket.on('station-login', (payload, acknowledge) => {
+		const reply = typeof acknowledge === 'function' ? acknowledge : () => {};
+		if (socket.handshake.query.role !== 'STATION') {
+			return reply({ ok: false, reason: 'invalid-role' });
+		}
+		const room = typeof payload?.room === 'string' ? payload.room.trim() : '';
+		const validRoom = room && gameConfig.tasks.some(task =>
+			task.type === 'digital' && task.room === room
+		);
+		if (!validRoom) return reply({ ok: false, reason: 'invalid-room' });
+		if (!isGameActive || isMeeting) return reply({ ok: false, reason: 'unavailable' });
+
+		let playerId;
+		let sessionToken = '';
+		if (typeof payload?.sessionToken === 'string') {
+			const session = stationAuth.getSession(payload.sessionToken, room);
+			if (session) {
+				playerId = session.playerId;
+				sessionToken = payload.sessionToken;
+			}
+		} else {
+			const ip = socket.handshake.address;
+			const now = Date.now();
+			const rateWindowMs = 2 * 60 * 1000;
+			const rateLimit = 10;
+			let rateEntry = stationLoginAttempts.get(ip);
+			if (!rateEntry || now > rateEntry.resetAt) {
+				rateEntry = { count: 0, resetAt: now + rateWindowMs };
+			}
+			if (rateEntry.count >= rateLimit) {
+				return reply({
+					ok: false,
+					reason: 'rate-limited',
+					retryAfterSec: Math.ceil((rateEntry.resetAt - now) / 1000)
+				});
+			}
+			const code = typeof payload?.code === 'string' ? payload.code.trim() : '';
+			const pairing = /^\d{6}$/.test(code) ? stationAuth.consumePairingCode(code) : null;
+			if (!pairing) {
+				rateEntry.count += 1;
+				stationLoginAttempts.set(ip, rateEntry);
+				return reply({ ok: false, reason: 'invalid-code' });
+			}
+			playerId = pairing.playerId;
+			sessionToken = stationAuth.createSession(playerId, room).sessionToken;
+			stationLoginAttempts.delete(ip);
+		}
+
+		if (!playerId || !authToPlayer[playerId] || impostorAuths.has(playerId) ||
+			(deadAuths.has(playerId) && !deadPlayerCanAct(playerId))) {
+			stationAuth.deleteSession(sessionToken);
+			return reply({ ok: false, reason: 'unavailable' });
+		}
+		socket.data.stationPlayerId = playerId;
+		socket.data.stationRoom = room;
+		socket.data.stationSessionToken = sessionToken;
+		reply({
+			ok: true,
+			sessionToken,
+			playerName: playerDirectory[playerId]?.name || playerId,
+			tasks: getStationTasks(playerId, room),
+			completed: getStationCompletionMap(playerId, room)
+		});
+	});
+
+	socket.on('station-logout', acknowledge => {
+		const reply = typeof acknowledge === 'function' ? acknowledge : () => {};
+		stationAuth.deleteSession(socket.data.stationSessionToken);
+		stationChallenges.delete(socket.id);
+		delete socket.data.stationPlayerId;
+		delete socket.data.stationRoom;
+		delete socket.data.stationSessionToken;
+		reply({ ok: true });
+	});
+
+	socket.on('station-start-task', (taskId, acknowledge) => {
+		const reply = typeof acknowledge === 'function' ? acknowledge : () => {};
+		const station = getStationIdentity(socket);
+		const task = station && authToPlayer[station.playerId]?.tasks?.[taskId];
+		if (!station || !isGameActive || isMeeting || impostorAuths.has(station.playerId) ||
+			(deadAuths.has(station.playerId) && !deadPlayerCanAct(station.playerId)) ||
+			task?.type !== 'digital' || task.room !== station.room ||
+			taskProgress[taskId] !== false) {
+			return reply({ ok: false, reason: 'invalid-task' });
+		}
+		const challenge = createDigitalChallenge(task.game);
+		if (!challenge) return reply({ ok: false, reason: 'invalid-task' });
+		const challenges = stationChallenges.get(socket.id) || new Map();
+		challenges.set(taskId, {
+			auth: station.playerId,
+			room: station.room,
+			...challenge,
+			attempts: 0
+		});
+		stationChallenges.set(socket.id, challenges);
+		const { solution, expiresAt, ...publicChallenge } = challenge;
+		reply({ ok: true, challenge: publicChallenge });
+	});
+
+	socket.on('station-submit-task', (payload, acknowledge) => {
+		const reply = typeof acknowledge === 'function' ? acknowledge : () => {};
+		const station = getStationIdentity(socket);
+		const taskId = typeof payload?.taskId === 'string' ? payload.taskId : '';
+		const challenges = stationChallenges.get(socket.id);
+		const challenge = challenges?.get(taskId);
+		const task = station && authToPlayer[station.playerId]?.tasks?.[taskId];
+		if (!station || !isGameActive || isMeeting || !challenge ||
+			challenge.auth !== station.playerId || challenge.room !== station.room ||
+			challenge.challengeId !== payload?.challengeId || challenge.expiresAt <= Date.now() ||
+			task?.type !== 'digital' || task.room !== station.room || task.game !== challenge.game ||
+			(deadAuths.has(station.playerId) && !deadPlayerCanAct(station.playerId))) {
+			return reply({ ok: false, reason: 'invalid-task' });
+		}
+		if (!isCorrectDigitalSolution(challenge, payload)) {
+			challenge.attempts += 1;
+			if (challenge.attempts >= 10) challenges.delete(taskId);
+			return reply({ ok: false, reason: 'incorrect' });
+		}
+
+		challenges.delete(taskId);
+		taskProgress[taskId] = true;
+		recordTaskActivity(station.playerId, taskId, true);
+		reply({ ok: true });
+		socket.emit('station-completed', getStationCompletionMap(station.playerId, station.room));
+		for (const playerSocket of io.of('/').sockets.values()) {
+			if (playerSocket.handshake.query.role === 'PLAYER' &&
+				playerSocket.data.playerId === station.playerId) {
+				playerSocket.emit('tasks-completed', getCompletionMapForAuth(station.playerId));
+			}
+		}
+		emitTaskProgress();
+		if (getGlobalProgress().total > 0 &&
+			getGlobalProgress().completed === getGlobalProgress().total) {
+			finishGame('crewmates');
+		}
+		schedulePersist();
+		broadcastGamemasterUpdate();
 	});
 
 	socket.on('admin-login', (payload, acknowledge) => {
@@ -693,9 +860,12 @@ io.on('connection', socket => {
 			return reply({ ok: false, reason: 'game-active' });
 		}
 		const previousCounts = impostorAssignmentCountsByAuth;
+		const previousCountDate = impostorAssignmentCountDate;
 		impostorAssignmentCountsByAuth = Object.create(null);
+		impostorAssignmentCountDate = getCurrentDayKey();
 		if (!persistState()) {
 			impostorAssignmentCountsByAuth = previousCounts;
+			impostorAssignmentCountDate = previousCountDate;
 			return reply({ ok: false, reason: 'persistence-unavailable' });
 		}
 		reply({ ok: true });
@@ -878,7 +1048,18 @@ io.on('connection', socket => {
 		}
 		const uniqueAuths = Array.from(new Set(Object.values(authBySocketId)));
 		const impostorCount = Math.max(1, Math.min(gameConfig.numImpostors || 1, uniqueAuths.length));
-		const impostorAuthList = selectBalancedImpostors(uniqueAuths, impostorCount);
+		const assignmentDay = getCurrentDayKey();
+		impostorAssignmentCountsByAuth = getAssignmentCountsForDay(
+			impostorAssignmentCountsByAuth,
+			impostorAssignmentCountDate,
+			assignmentDay
+		);
+		impostorAssignmentCountDate = assignmentDay;
+		const impostorAuthList = selectBalancedImpostors(
+			uniqueAuths,
+			impostorCount,
+			impostorAssignmentCountsByAuth
+		);
 		const impostors = playerIds.filter(id => impostorAuthList.includes(authBySocketId[id]));
 		impostorIds = new Set(impostors);
 		impostorAuths = new Set(impostorAuthList);
@@ -993,6 +1174,7 @@ io.on('connection', socket => {
 		// Start game state
 		gameWinner = null;
 		isMeeting = false;
+		closeStationSessions();
 		isGameActive = true;
 		emergencyCooldownEndMs = 0;
 		lastMeetingType = null;
@@ -1189,6 +1371,7 @@ io.on('connection', socket => {
 			sabotageTimeout = null;
 		}
 		sabotageChargesRemaining = 0;
+		closeStationSessions();
 		for (const key of Object.keys(authToPlayer)) {
 			if (authToPlayer[key]) {
 				authToPlayer[key].tasks = {};
@@ -1571,6 +1754,7 @@ io.on('connection', socket => {
 
 	socket.on('disconnect', () => {
 		delete killCooldownEndMsBySocketId[socket.id];
+		stationChallenges.delete(socket.id);
 		const playerId = socket.data.playerId;
 		if (playerId && playerDirectory[playerId]) {
 			playerDirectory[playerId].lastSeenMs = Date.now();
@@ -1687,6 +1871,7 @@ function finishGame(winner) {
 	gameWinner = winner;
 	isGameActive = false;
 	isMeeting = false;
+	closeStationSessions();
 	const winnerName = winner === 'crewmates' ? 'Crewmates' : 'Impostors';
 	const notification = {
 		winner,
@@ -1714,27 +1899,6 @@ function generatePlayerJoinCode() {
 		code += alphabet[crypto.randomInt(alphabet.length)];
 	}
 	return code;
-}
-
-function selectBalancedImpostors(playerIds, impostorCount) {
-	const selected = [];
-	const counts = Object.fromEntries(playerIds.map(playerId => [
-		playerId,
-		Number.isFinite(impostorAssignmentCountsByAuth[playerId])
-			? impostorAssignmentCountsByAuth[playerId]
-			: 0
-	]));
-
-	while (selected.length < impostorCount && selected.length < playerIds.length) {
-		const remaining = playerIds.filter(playerId => !selected.includes(playerId));
-		const minimumCount = Math.min(...remaining.map(playerId => counts[playerId]));
-		const candidates = remaining.filter(playerId => counts[playerId] === minimumCount);
-		const selectedPlayer = candidates[crypto.randomInt(candidates.length)];
-		selected.push(selectedPlayer);
-		counts[selectedPlayer] += 1;
-	}
-
-	return selected;
 }
 
 function clearDeadTaskCompletionTimers() {
@@ -1871,6 +2035,51 @@ function recordTaskActivity(auth, taskId, completed) {
 	}
 }
 
+function getStationIdentity(socket) {
+	if (socket.handshake.query.role !== 'STATION' ||
+		typeof socket.data.stationSessionToken !== 'string') return null;
+	const room = socket.data.stationRoom;
+	const session = stationAuth.getSession(socket.data.stationSessionToken, room);
+	if (!session || session.playerId !== socket.data.stationPlayerId) {
+		delete socket.data.stationPlayerId;
+		delete socket.data.stationRoom;
+		delete socket.data.stationSessionToken;
+		socket.emit('station-locked');
+		return null;
+	}
+	return { playerId: session.playerId, room };
+}
+
+function getStationTasks(playerId, room) {
+	const tasks = authToPlayer[playerId]?.tasks || {};
+	return Object.fromEntries(Object.entries(tasks)
+		.filter(([, task]) => task.type === 'digital' && task.room === room)
+		.map(([taskId, task]) => [taskId, {
+			id: task.id,
+			label: task.label,
+			room: task.room,
+			type: task.type,
+			game: task.game
+		}]));
+}
+
+function getStationCompletionMap(playerId, room) {
+	return Object.fromEntries(Object.keys(getStationTasks(playerId, room))
+		.map(taskId => [taskId, !!taskProgress[taskId]]));
+}
+
+function closeStationSessions() {
+	stationAuth.clear();
+	stationChallenges.clear();
+	for (const socket of io.of('/').sockets.values()) {
+		if (socket.handshake.query.role !== 'STATION') continue;
+		delete socket.data.stationPlayerId;
+		delete socket.data.stationRoom;
+		delete socket.data.stationSessionToken;
+		socket.emit('station-ended');
+	}
+}
+
 function appendGameLog(type, message, details = {}) {
 	gameLog.push({ id: crypto.randomUUID(), type, message, timestamp: Date.now(), ...details });
 	if (gameLog.length > 200) gameLog = gameLog.slice(-200);
@@ -1978,6 +2187,7 @@ function getPersistentSnapshot() {
 		impostorCompletedTasksByAuth,
 		impostorAuths: Array.from(impostorAuths),
 		impostorAssignmentCountsByAuth,
+		impostorAssignmentCountDate,
 		killCooldownEndMsByAuth,
 		deadAuths: Array.from(deadAuths),
 		reportedDeadAuths: Array.from(reportedDeadAuths),
@@ -2027,6 +2237,10 @@ function loadPersistentState() {
 				(!isRecord(saved.impostorAssignmentCountsByAuth) ||
 					!Object.values(saved.impostorAssignmentCountsByAuth).every(value =>
 						Number.isInteger(value) && value >= 0))) ||
+			(saved.impostorAssignmentCountDate !== undefined &&
+				saved.impostorAssignmentCountDate !== null &&
+				(typeof saved.impostorAssignmentCountDate !== 'string' ||
+					!/^\d{4}-\d{2}-\d{2}$/.test(saved.impostorAssignmentCountDate))) ||
 			(saved.gameConfig.deadPlayersCanCompleteTasks !== undefined &&
 				typeof saved.gameConfig.deadPlayersCanCompleteTasks !== 'boolean') ||
 			!Array.isArray(saved.gameConfig.tasks) ||
@@ -2151,6 +2365,7 @@ function loadPersistentState() {
 			Object.create(null),
 			saved.impostorAssignmentCountsByAuth || {}
 		);
+		impostorAssignmentCountDate = saved.impostorAssignmentCountDate || null;
 		for (const player of Object.values(authToPlayer)) {
 			player.tasks = Object.fromEntries(
 				Object.entries(player.tasks || {}).map(([taskId, task]) => [taskId, normalizeTask(task)])

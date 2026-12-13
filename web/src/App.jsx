@@ -5,6 +5,7 @@ import Player from './pages/Player.jsx'
 
 const Admin = lazy(() => import('./pages/Admin.jsx'))
 const Gamemaster = lazy(() => import('./pages/Gamemaster.jsx'))
+const Station = lazy(() => import('./pages/Station.jsx'))
 
 function Header() {
   const location = useLocation();
@@ -33,6 +34,7 @@ function Header() {
 function AppContent() {
   const location = useLocation();
   const isAdmin = location.pathname.startsWith('/admin') || location.pathname.startsWith('/gamemaster');
+  const isStation = location.pathname.startsWith('/station');
 
   return (
     <>
@@ -41,11 +43,11 @@ function AppContent() {
         py: isAdmin ? { xs: 1, sm: 3 } : { xs: 0.5, sm: 2 },
         display: 'flex',
         justifyContent: 'center',
-        alignItems: isAdmin ? 'flex-start' : 'center',
+        alignItems: isAdmin || isStation ? 'flex-start' : 'center',
         minHeight: isAdmin ? 'calc(100vh - 64px)' : '100vh'
       }}>
         <Container
-          maxWidth={isAdmin ? false : 'sm'}
+          maxWidth={isAdmin || isStation ? false : 'sm'}
           sx={{
             width: '100%',
             px: { xs: 1, sm: 2 },
@@ -59,6 +61,8 @@ function AppContent() {
           }>
             <Routes>
               <Route path="/" element={<Player />} />
+              <Route path="/station/demo" element={<Station />} />
+              <Route path="/station" element={<Station />} />
               <Route path="/admin" element={<Admin />} />
               <Route path="/gamemaster" element={<Gamemaster />} />
             </Routes>

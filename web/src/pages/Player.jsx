@@ -425,6 +425,9 @@ export default function Player() {
   const [pushPublicKey, setPushPublicKey] = useState('');
   const [pushMessage, setPushMessage] = useState('');
   const [pushSubscriptionSaved, setPushSubscriptionSaved] = useState(false);
+  const [stationPairing, setStationPairing] = useState(null);
+  const [stationPairingError, setStationPairingError] = useState('');
+  const [stationPairingRemaining, setStationPairingRemaining] = useState(0);
   const audioInstanceRef = useRef(null);
   const sabotageAudioRef = useRef(null);
   if (typeof window !== 'undefined' && 'Audio' in window) {
@@ -676,6 +679,7 @@ export default function Player() {
         ? payload.fellowImpostors
         : [];
       setRole(nextRole);
+      setStationPairing(null);
       setFellowImpostors(nextRole === 'Impostor' ? fellowPlayers : []);
       setIsImpostor(nextRole === 'Impostor');
       if (nextRole !== 'Impostor') {
@@ -743,6 +747,7 @@ export default function Player() {
       setSabotageRemainingMs(0);
       setSabotageDefusedCount(0);
       setGameWinner(null);
+      setStationPairing(null);
       setIsDead(false);
       setGhostMode(false);
       setGameActive(true);
@@ -764,6 +769,7 @@ export default function Player() {
       setSabotageRemainingMs(0);
       setSabotageDefusedCount(0);
       setSabotageChargesRemaining(0);
+      setStationPairing(null);
       setGameActive(false);
       setIsDead(false);
       setGhostMode(false);
@@ -943,6 +949,40 @@ export default function Player() {
     setPlayerName(name);
     setLoginAttempt((attempt) => attempt + 1);
   }
+
+  function createStationPairingCode() {
+    const socket = socketRef.current;
+    if (!socket?.connected) {
+      setStationPairingError('Connect to the game server before generating a tablet code.');
+      return;
+    }
+    socket.timeout(5000).emit('station-pairing-code', (timeoutError, response) => {
+      if (timeoutError || !response?.ok) {
+        setStationPairing(null);
+        setStationPairingError(timeoutError
+          ? 'The server did not respond. Try again.'
+          : 'Tablet codes are only available to crewmates during an active game.');
+        return;
+      }
+      setStationPairing({ code: response.code, expiresAt: response.expiresAt });
+      setStationPairingError('');
+    });
+  }
+
+  useEffect(() => {
+    if (!stationPairing?.expiresAt) {
+      setStationPairingRemaining(0);
+      return undefined;
+    }
+    const updateRemaining = () => {
+      const remaining = Math.max(0, Math.ceil((stationPairing.expiresAt - Date.now()) / 1000));
+      setStationPairingRemaining(remaining);
+      if (remaining === 0) setStationPairing(null);
+    };
+    updateRemaining();
+    const timer = window.setInterval(updateRemaining, 1000);
+    return () => window.clearInterval(timer);
+  }, [stationPairing]);
 
   function toggleTask(taskId, checked) {
     const socket = socketRef.current;
@@ -1623,6 +1663,31 @@ export default function Player() {
         </CardContent>
       </Card>
 
+      {role === 'Crewmate' && (!isDead || (deadPlayersCanCompleteTasks && ghostMode)) && (
+        <Card sx={{ width: '100%', maxWidth: 420, textAlign: 'left' }}>
+          <CardContent>
+            <Stack spacing={1}>
+              <Typography variant="h6">Tablet task station</Typography>
+              <Typography variant="body2" color="text.secondary">
+                Generate a one-time code on your phone, then enter it on the tablet in the task room.
+              </Typography>
+              <Button variant="outlined" onClick={createStationPairingCode}>
+                Generate tablet code
+              </Button>
+              {stationPairing && stationPairingRemaining > 0 && (
+                <Alert severity="info" sx={{ textAlign: 'center' }}>
+                  <Typography variant="h4" fontWeight={800} letterSpacing={4}>
+                    {stationPairing.code}
+                  </Typography>
+                  <Typography variant="caption">Expires in {stationPairingRemaining}s · use once</Typography>
+                </Alert>
+              )}
+              {stationPairingError && <Alert severity="error">{stationPairingError}</Alert>}
+            </Stack>
+          </CardContent>
+        </Card>
+      )}
+
       <Card sx={{ width: '100%', maxWidth: 420, textAlign: 'left' }}>
         <CardContent>
           <Typography variant="h6" gutterBottom>Tasks</Typography>
@@ -1637,13 +1702,25 @@ export default function Player() {
               return (
               <ListItem key={taskId} disableGutters>
                 <Stack spacing={1} sx={{ width: '100%' }}>
-                  <FormControlLabel
-                    control={item.type === 'manual'
-                      ? <Checkbox disabled={disableTasks} checked={!!completed[taskId]} onChange={(e) => toggleTask(taskId, e.target.checked)} />
-                      : <Checkbox disabled checked={!!completed[taskId]} />}
-                    label={<ListItemText primary={item.room ? `${item.label} (${item.room})` : item.label} />}
-                  />
-                  {item.type !== 'manual' && (
+                  {item.type === 'digital' ? (
+                    <Stack spacing={0.75} sx={{ pl: 1 }}>
+                      <ListItemText primary={item.room ? `${item.label} (${item.room})` : item.label} />
+                      <Chip
+                        size="small"
+                        sx={{ alignSelf: 'flex-start' }}
+                        color={completed[taskId] ? 'success' : 'primary'}
+                        label={completed[taskId] ? 'Completed at tablet station' : `Complete on tablet in ${item.room}`}
+                      />
+                    </Stack>
+                  ) : (
+                    <FormControlLabel
+                      control={item.type === 'manual'
+                        ? <Checkbox disabled={disableTasks} checked={!!completed[taskId]} onChange={(e) => toggleTask(taskId, e.target.checked)} />
+                        : <Checkbox disabled checked={!!completed[taskId]} />}
+                      label={<ListItemText primary={item.room ? `${item.label} (${item.room})` : item.label} />}
+                    />
+                  )}
+                  {['qr', 'isbn'].includes(item.type) && (
                     <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ pl: 4 }}>
                       <TextField
                         size="small"
@@ -1694,7 +1771,7 @@ export default function Player() {
                       ))}
                     </Stack>
                   )}
-                  {item.type !== 'manual' && (
+                  {['qr', 'isbn'].includes(item.type) && (
                     <Chip
                       size="small"
                       sx={{ alignSelf: 'flex-start', ml: 4 }}
