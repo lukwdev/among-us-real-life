@@ -63,6 +63,31 @@ test('respects maxPlayersPerTask when pool has sufficient tasks', () => {
 	}
 });
 
+test('distributes tasks to 25 players without duplicates when capacity allows', () => {
+	const playerAuths = Array.from({ length: 25 }, (_, index) => `player-${index}`);
+	const tasksPool = Array.from({ length: 100 }, (_, index) => ({
+		id: `task-${index}`,
+		label: `Task ${index}`,
+		room: '',
+		type: 'manual'
+	}));
+
+	const { playerTasks, taskProgress, assignedCountByTask } = distributeTasks({
+		playerAuths,
+		tasksPool,
+		numTasksPerPlayer: 5,
+		maxPlayersPerTask: 2
+	});
+
+	for (const auth of playerAuths) {
+		const assigned = Object.values(playerTasks[auth]);
+		assert.equal(assigned.length, 5);
+		assert.equal(new Set(assigned.map(task => task.id)).size, 5);
+	}
+	assert.equal(Object.keys(taskProgress).length, 125);
+	assert.ok(Object.values(assignedCountByTask).every(count => count <= 2));
+});
+
 test('gracefully handles empty playerAuths or tasksPool', () => {
 	const result1 = distributeTasks({ playerAuths: [], tasksPool: [{ id: '1' }] });
 	assert.deepEqual(result1.playerTasks, {});
