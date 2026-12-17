@@ -1007,7 +1007,7 @@ io.on('connection', socket => {
 			if (typeof payload.discussionDurationSeconds === 'number' && payload.discussionDurationSeconds >= 0) {
 				gameConfig.discussionDurationSeconds = payload.discussionDurationSeconds;
 			}
-			if (typeof payload.votingDurationSeconds === 'number' && payload.votingDurationSeconds > 0) {
+			if (typeof payload.votingDurationSeconds === 'number' && payload.votingDurationSeconds >= 0) {
 				gameConfig.votingDurationSeconds = payload.votingDurationSeconds;
 			}
 			if (gameConfig.sabotageMode === 'qr' && gameConfig.sabotageQrCodes.length < 2) {
@@ -1787,7 +1787,10 @@ function startMeetingPhase(phase) {
 	const durationSeconds = phase === 'discussion'
 		? gameConfig.discussionDurationSeconds
 		: gameConfig.votingDurationSeconds;
-	meetingPhaseEndMs = Date.now() + Math.max(0, Number(durationSeconds || 0)) * 1000;
+	const hasPhaseTimeout = phase === 'discussion' || Number(durationSeconds) > 0;
+	meetingPhaseEndMs = hasPhaseTimeout
+		? Date.now() + Math.max(0, Number(durationSeconds || 0)) * 1000
+		: 0;
 	io.emit('meeting-phase', { phase, phaseEndMs: meetingPhaseEndMs });
 	schedulePersist();
 
@@ -1796,7 +1799,7 @@ function startMeetingPhase(phase) {
 			meetingPhaseTimeout = null;
 			if (isMeeting && !meetingResults) startMeetingPhase('voting');
 		}, Math.max(0, meetingPhaseEndMs - Date.now()));
-	} else {
+	} else if (hasPhaseTimeout) {
 		meetingPhaseTimeout = setTimeout(() => {
 			meetingPhaseTimeout = null;
 			if (isMeeting && !meetingResults) concludeVoting();

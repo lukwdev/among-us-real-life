@@ -1379,8 +1379,8 @@ export default function Admin() {
                                             value={votingDurationSeconds}
                                             onChange={(e) => setVotingDurationSeconds(e.target.value)}
                                             inputMode="numeric"
-                                            inputProps={{ min: 1 }}
-                                            helperText="Voting ends automatically when this reaches zero."
+                                            inputProps={{ min: 0 }}
+                                            helperText="Set to 0 for no time limit; voting ends when everyone has voted or the admin ends it."
                                             fullWidth
                                         />
                                         <FormControlLabel
