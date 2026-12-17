@@ -428,6 +428,7 @@ export default function Admin() {
     const [meeting, setMeeting] = useState(false);
     const [meetingPhase, setMeetingPhase] = useState('idle');
     const [meetingPhaseEndMs, setMeetingPhaseEndMs] = useState(0);
+    const [meetingResults, setMeetingResults] = useState(null);
     const [gameActive, setGameActive] = useState(false);
     const [gameWinner, setGameWinner] = useState(null);
     const [numImpostors, setNumImpostors] = useState('1');
@@ -547,6 +548,7 @@ export default function Admin() {
         socket.on('meeting-started', () => {
             setMeeting(true);
             setMeetingPhase('discussion');
+            setMeetingResults(null);
         });
         socket.on('meeting-phase', ({ phase, phaseEndMs }) => {
             if (phase) setMeetingPhase(phase);
@@ -556,7 +558,9 @@ export default function Admin() {
             setMeeting(false);
             setMeetingPhase('idle');
             setMeetingPhaseEndMs(0);
+            setMeetingResults(null);
         });
+        socket.on('voting-results', (results) => setMeetingResults(results || null));
         socket.on('game-started', () => setGameActive(true));
         socket.on('game-ended', () => { setGameActive(false); setMeeting(false); setCooldownRemainingMs(0); });
         socket.on('game-won', (result) => {
@@ -566,6 +570,7 @@ export default function Admin() {
             setMeeting(!!s?.isMeeting);
             setMeetingPhase(s?.meetingPhase || (s?.isMeeting ? 'discussion' : 'idle'));
             setMeetingPhaseEndMs(typeof s?.meetingPhaseEndMs === 'number' ? s.meetingPhaseEndMs : 0);
+            setMeetingResults(s?.meetingResults || null);
             setGameActive(!!s?.isGameActive);
             setGameWinner(['crewmates', 'impostors'].includes(s?.gameWinner) ? s.gameWinner : null);
             if (typeof s?.emergencyCooldownEndMs === 'number') {
@@ -1423,6 +1428,13 @@ export default function Admin() {
                                         {meetingPhase === 'discussion' ? 'DISCUSSION' : meetingPhase === 'voting' ? 'VOTING' : 'MEETING RESULTS'}
                                         {meetingPhaseEndMs > Date.now() && ` · ${Math.ceil((meetingPhaseEndMs - Date.now()) / 1000)}s`}
                                     </Typography>
+                                    {meetingPhase === 'results' && meetingResults && (
+                                        <Alert severity={meetingResults.ejected ? 'error' : 'info'}>
+                                            {meetingResults.ejected
+                                                ? `${meetingResults.ejectedName || meetingResults.ejected} was ejected.`
+                                                : 'No one was ejected (tie or skipped).'}
+                                        </Alert>
+                                    )}
                                     <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
                                         <Button variant="outlined" color="warning" onClick={() => socketRef.current?.emit('admin-end-voting')} disabled={!isConnected || meetingPhase !== 'voting'}>
                                             End Voting & Tally
