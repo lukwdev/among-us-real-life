@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
+import { Link as RouterLink } from 'react-router-dom';
 import {
   Alert, Box, Button, Card, CardContent, Checkbox, FormControlLabel,
   IconButton, LinearProgress, List, ListItem, ListItemText, Snackbar, Stack,
   TextField, Tooltip, Typography, Dialog, DialogContent, Chip, Radio, Divider,
-  Avatar, Paper
+  Avatar
 } from '@mui/material';
 import MapIcon from '@mui/icons-material/Map';
 import CampaignIcon from '@mui/icons-material/Campaign';
@@ -1373,6 +1374,9 @@ export default function Player() {
           {audioReady ? 'Sound On' : 'Enable Sound'}
         </Button>
       </Tooltip>
+      <Button component={RouterLink} to="/how-to-play" size="small" sx={{ minHeight: 32, fontSize: '0.75rem', textTransform: 'none' }}>
+        How to play / Spielregeln
+      </Button>
     </Stack>
   );
 
@@ -1419,6 +1423,9 @@ export default function Player() {
                 />
               )}
               <Button type="submit" variant="contained">Connect</Button>
+              <Button component={RouterLink} to="/how-to-play" color="inherit">
+                How to play / Spielregeln
+              </Button>
             </Stack>
           </CardContent>
         </Card>
