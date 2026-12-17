@@ -460,7 +460,7 @@ export default function Player() {
   const [ghostMode, setGhostMode] = useState(false);
   const [deadPlayersCanCompleteTasks, setDeadPlayersCanCompleteTasks] = useState(false);
   const [isImpostor, setIsImpostor] = useState(false);
-  const [hasUsedSabotage, setHasUsedSabotage] = useState(false);
+  const [totalSabotageUses, setTotalSabotageUses] = useState(0);
   const [killCooldownRemainingMs, setKillCooldownRemainingMs] = useState(0);
   const killCooldownEndMsRef = useRef(0);
   const [mapOpen, setMapOpen] = useState(false);
@@ -743,7 +743,7 @@ export default function Player() {
     socket.on('game-started', async () => {
       playerActionsRef.current.stopAllSounds();
       await playerActionsRef.current.playSound('/sounds/start.mp3');
-      setHasUsedSabotage(false);
+      setTotalSabotageUses(0);
       setSabotageEndMs(0);
       setSabotageRemainingMs(0);
       setSabotageDefusedCount(0);
@@ -765,7 +765,7 @@ export default function Player() {
       playerActionsRef.current.stopAllSounds();
       killCooldownEndMsRef.current = 0;
       setKillCooldownRemainingMs(0);
-      setHasUsedSabotage(false);
+      setTotalSabotageUses(0);
       setSabotageEndMs(0);
       setSabotageRemainingMs(0);
       setSabotageDefusedCount(0);
@@ -841,8 +841,8 @@ export default function Player() {
     socket.on('sabotage-charges', ({ remaining }) => {
       setSabotageChargesRemaining(remaining || 0);
     });
-    socket.on('sabotage-usage', ({ used }) => {
-      setHasUsedSabotage(!!used);
+    socket.on('sabotage-usage', ({ uses }) => {
+      setTotalSabotageUses(Number.isInteger(uses) && uses >= 0 ? uses : 0);
     });
     socket.on('kill-cooldown-updated', ({ endMs }) => {
       const nextEndMs = Number.isFinite(endMs) ? endMs : 0;
@@ -1614,11 +1614,11 @@ export default function Player() {
 
       {isImpostor && (
         <Stack spacing={1} alignItems="center">
-          <Button variant="contained" color="error" disabled={!gameActive || meeting || isSabotageActive || hasUsedSabotage || sabotageChargesRemaining <= 0} onClick={() => socketRef.current?.emit('sabotage')}>
+          <Button variant="contained" color="error" disabled={!gameActive || meeting || isSabotageActive || sabotageChargesRemaining <= 0} onClick={() => socketRef.current?.emit('sabotage')}>
             Sabotage
           </Button>
           <Typography variant="caption" color={sabotageChargesRemaining > 0 ? 'text.secondary' : 'error'}>
-            Sabotage charges: {sabotageChargesRemaining}
+            Total sabotages used: {totalSabotageUses} · Shared charges remaining: {sabotageChargesRemaining}
           </Typography>
         </Stack>
       )}

@@ -289,7 +289,7 @@ let killCooldownEndMsByAuth = Object.create(null);
 let isSabotageActive = false;
 let sabotageEndMs = 0;
 let sabotageTimeout = null;
-let sabotageUsedAuths = new Set();
+let sabotageUsesByAuth = Object.create(null);
 let sabotageChargesRemaining = 0;
 let sabotageDefuserAuths = new Set();
 
@@ -1082,7 +1082,7 @@ io.on('connection', socket => {
 		// Reset sabotage state
 		isSabotageActive = false;
 		sabotageEndMs = 0;
-		sabotageUsedAuths = new Set();
+		sabotageUsesByAuth = Object.create(null);
 		sabotageDefuserAuths = new Set();
 		sabotageChargesRemaining = Math.max(0, Number(gameConfig.sabotageCharges || 0));
 		if (sabotageTimeout) {
@@ -1364,7 +1364,7 @@ io.on('connection', socket => {
 		// Clear sabotage
 		isSabotageActive = false;
 		sabotageEndMs = 0;
-		sabotageUsedAuths = new Set();
+		sabotageUsesByAuth = Object.create(null);
 		sabotageDefuserAuths = new Set();
 		if (sabotageTimeout) {
 			clearTimeout(sabotageTimeout);
@@ -1412,13 +1412,12 @@ io.on('connection', socket => {
 		appendGameLog('kill', 'Impostor action registered', { playerId: a });
 	});
 
-	// Impostor sabotage attempt (one-time per impostor)
+	// Impostors can activate sabotage repeatedly while shared charges remain.
 	socket.on('sabotage', () => {
 		if (!socket.data.playerId || !isGameActive || isMeeting) return;
 		if (!impostorIds.has(socket.id)) return;
 		const a = socketIdToAuth[socket.id];
 		if (!a) return;
-		if (sabotageUsedAuths.has(a)) return;
 		if (isSabotageActive && sabotageEndMs > Date.now()) return;
 		if (sabotageChargesRemaining <= 0) return;
 		const durationMs = Math.max(0, (gameConfig.sabotageDurationSeconds || 0) * 1000);
@@ -1427,7 +1426,7 @@ io.on('connection', socket => {
 		isSabotageActive = true;
 		sabotageEndMs = endMs;
 		sabotageDefuserAuths = new Set();
-		sabotageUsedAuths.add(a);
+		sabotageUsesByAuth[a] = (sabotageUsesByAuth[a] || 0) + 1;
 		sabotageChargesRemaining = Math.max(0, sabotageChargesRemaining - 1);
 		io.emit('sabotage-started', { endMs });
 		io.emit('sabotage-charges', { remaining: sabotageChargesRemaining });
@@ -1436,8 +1435,7 @@ io.on('connection', socket => {
 			'Two players must press Defuse sabotage before the timer expires.',
 			'among-us-sabotage'
 		);
-		// Also inform this impostor they've used their sabotage
-		socket.emit('sabotage-usage', { used: true });
+		broadcastSabotageUsage();
 		schedulePersist();
 		appendGameLog('sabotage', 'Sabotage activated', { playerId: a });
 		if (sabotageTimeout) clearTimeout(sabotageTimeout);
@@ -1970,6 +1968,19 @@ function scheduleDeadTaskCompletion(auth) {
 	deadTaskCompletionTimers.set(auth, timer);
 }
 
+function getTotalSabotageUses() {
+	return Object.values(sabotageUsesByAuth).reduce((total, uses) => total + uses, 0);
+}
+
+function broadcastSabotageUsage() {
+	const uses = getTotalSabotageUses();
+	for (const socket of io.of('/').sockets.values()) {
+		if (impostorAuths.has(socket.data.playerId)) {
+			socket.emit('sabotage-usage', { uses });
+		}
+	}
+}
+
 function getStateSnapshot(includeAdminData) {
 	return {
 		isMeeting,
@@ -2140,7 +2151,9 @@ function sendPlayerSnapshot(socket, playerId) {
 			}
 		}
 	}
-	socket.emit('sabotage-usage', { used: sabotageUsedAuths.has(playerId) });
+	if (impostorAuths.has(playerId)) {
+		socket.emit('sabotage-usage', { uses: getTotalSabotageUses() });
+	}
 	if (isSabotageActive && sabotageEndMs > Date.now()) {
 		socket.emit('sabotage-started', { endMs: sabotageEndMs });
 		socket.emit('sabotage-progress', { completed: sabotageDefuserAuths.size, required: 2 });
@@ -2197,7 +2210,7 @@ function getPersistentSnapshot() {
 		deadTaskNextCompletionAtByAuth,
 		isSabotageActive,
 		sabotageEndMs,
-		sabotageUsedAuths: Array.from(sabotageUsedAuths),
+		sabotageUsesByAuth,
 		sabotageDefuserAuths: Array.from(sabotageDefuserAuths),
 		sabotageChargesRemaining,
 		gameWinner,
@@ -2234,7 +2247,12 @@ function loadPersistentState() {
 			!Array.isArray(saved.impostorAuths) ||
 			!Array.isArray(saved.deadAuths) ||
 			(saved.reportedDeadAuths !== undefined && !Array.isArray(saved.reportedDeadAuths)) ||
-			!Array.isArray(saved.sabotageUsedAuths) ||
+			(!Array.isArray(saved.sabotageUsedAuths) && !isRecord(saved.sabotageUsesByAuth)) ||
+			(saved.sabotageUsedAuths !== undefined && !Array.isArray(saved.sabotageUsedAuths)) ||
+			(saved.sabotageUsesByAuth !== undefined &&
+				(!isRecord(saved.sabotageUsesByAuth) ||
+					!Object.values(saved.sabotageUsesByAuth).every(value =>
+						Number.isInteger(value) && value >= 0))) ||
 			(saved.sabotageDefuserAuths !== undefined && !Array.isArray(saved.sabotageDefuserAuths)) ||
 			(saved.impostorAssignmentCountsByAuth !== undefined &&
 				(!isRecord(saved.impostorAssignmentCountsByAuth) ||
@@ -2256,7 +2274,7 @@ function loadPersistentState() {
 			saved.impostorAuths.concat(
 				saved.deadAuths,
 				saved.reportedDeadAuths || [],
-				saved.sabotageUsedAuths,
+				saved.sabotageUsedAuths || [],
 				saved.sabotageDefuserAuths || []
 			).some(value => typeof value !== 'string')) {
 			throw new Error('Saved state contains invalid player or game data');
@@ -2395,7 +2413,9 @@ function loadPersistentState() {
 		);
 		isSabotageActive = saved.isSabotageActive === true && Number(saved.sabotageEndMs) > Date.now();
 		sabotageEndMs = isSabotageActive ? Number(saved.sabotageEndMs) : 0;
-		sabotageUsedAuths = new Set(Array.isArray(saved.sabotageUsedAuths) ? saved.sabotageUsedAuths : []);
+		sabotageUsesByAuth = isRecord(saved.sabotageUsesByAuth)
+			? Object.assign(Object.create(null), saved.sabotageUsesByAuth)
+			: Object.fromEntries((saved.sabotageUsedAuths || []).map(auth => [auth, 1]));
 		sabotageDefuserAuths = new Set(Array.isArray(saved.sabotageDefuserAuths) ? saved.sabotageDefuserAuths : []);
 		sabotageChargesRemaining = Math.max(0, Number(saved.sabotageChargesRemaining) || 0);
 		gameWinner = ['crewmates', 'impostors'].includes(saved.gameWinner) ? saved.gameWinner : null;
