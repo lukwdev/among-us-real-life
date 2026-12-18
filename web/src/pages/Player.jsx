@@ -414,6 +414,7 @@ function decodeVapidKey(key) {
 
 export default function Player() {
   const [tasks, setTasks] = useState({});
+  const hasTabletTask = Object.values(tasks).some((task) => typeof task === 'object' && task?.type === 'digital');
   const [completed, setCompleted] = useState({});
   const [actionProgress, setActionProgress] = useState({});
   const [actionInputs, setActionInputs] = useState({});
@@ -975,6 +976,7 @@ export default function Player() {
   }
 
   function createStationPairingCode() {
+    if (!hasTabletTask) return;
     const socket = socketRef.current;
     if (!socket?.connected) {
       setStationPairingError('Connect to the game server before generating a tablet code.');
@@ -1007,6 +1009,13 @@ export default function Player() {
     const timer = window.setInterval(updateRemaining, 1000);
     return () => window.clearInterval(timer);
   }, [stationPairing]);
+
+  useEffect(() => {
+    if (!hasTabletTask) {
+      setStationPairing(null);
+      setStationPairingError('');
+    }
+  }, [hasTabletTask]);
 
   function toggleTask(taskId, checked) {
     const socket = socketRef.current;
@@ -1693,7 +1702,7 @@ export default function Player() {
         </CardContent>
       </Card>
 
-      {role === 'Crewmate' && (!isDead || (deadPlayersCanCompleteTasks && ghostMode)) && (
+      {role === 'Crewmate' && hasTabletTask && (!isDead || (deadPlayersCanCompleteTasks && ghostMode)) && (
         <Card sx={{ width: '100%', maxWidth: 420, textAlign: 'left' }}>
           <CardContent>
             <Stack spacing={1}>
