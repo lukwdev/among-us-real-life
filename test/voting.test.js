@@ -21,6 +21,7 @@ test('ejects the player with the highest vote count when there is no tie', () =>
 	assert.equal(result.ejectedName, 'Bob');
 	assert.equal(result.tie, false);
 	assert.equal(result.tallies.bob, 2);
+	assert.equal(result.ejectedVotes, 2);
 	assert.equal(result.tallies.alice, 1);
 	assert.equal(result.tallies.skip, 0);
 });
@@ -38,6 +39,7 @@ test('results in a tie when two players receive the same highest number of votes
 
 	assert.equal(result.ejected, null);
 	assert.equal(result.ejectedName, null);
+	assert.equal(result.ejectedVotes, null);
 	assert.equal(result.tie, true);
 	assert.equal(result.tallies.bob, 2);
 	assert.equal(result.tallies.david, 2);

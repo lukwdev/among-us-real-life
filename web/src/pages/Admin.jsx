@@ -457,6 +457,7 @@ export default function Admin() {
     const [deadTaskCompletionIntervalSeconds, setDeadTaskCompletionIntervalSeconds] = useState('90');
     const [discussionDurationSeconds, setDiscussionDurationSeconds] = useState('30');
     const [votingDurationSeconds, setVotingDurationSeconds] = useState('60');
+    const [anonymousVoting, setAnonymousVoting] = useState(true);
     const [cooldownRemainingMs, setCooldownRemainingMs] = useState(0);
     const [connectedPlayers, setConnectedPlayers] = useState([]);
     const [startError, setStartError] = useState('');
@@ -599,6 +600,9 @@ export default function Admin() {
                 if (typeof s.config.votingDurationSeconds === 'number') {
                     setVotingDurationSeconds(String(s.config.votingDurationSeconds));
                 }
+                if (typeof s.config.anonymousVoting === 'boolean') {
+                    setAnonymousVoting(s.config.anonymousVoting);
+                }
             }
             if (Array.isArray(s?.taskCollections)) {
                 setTaskCollections(s.taskCollections);
@@ -699,7 +703,8 @@ export default function Admin() {
                 : undefined,
             votingDurationSeconds: Number.isFinite(parseInt(votingDurationSeconds, 10))
                 ? parseInt(votingDurationSeconds, 10)
-                : undefined
+                : undefined,
+            anonymousVoting
         };
         setTaskCollections(nextCollections);
         saveTaskCollections((saved) => {
@@ -1397,6 +1402,15 @@ export default function Admin() {
                                             )}
                                             label="Allow dead players to complete tasks manually"
                                         />
+                                        <FormControlLabel
+                                            control={(
+                                                <Checkbox
+                                                    checked={anonymousVoting}
+                                                    onChange={(event) => setAnonymousVoting(event.target.checked)}
+                                                />
+                                            )}
+                                            label="Keep votes anonymous"
+                                        />
                                     </Box>
                                     <Button variant="contained" color="primary" size="large" id="start-game" onClick={startGameWithConfig} disabled={!isConnected || !selectedTaskCollectionId || !tasks.length}>
                                         Start Game · {taskCollections.find((collection) => collection.id === selectedTaskCollectionId)?.name || 'Select a collection'}
@@ -1431,7 +1445,7 @@ export default function Admin() {
                                     {meetingPhase === 'results' && meetingResults && (
                                         <Alert severity={meetingResults.ejected ? 'error' : 'info'}>
                                             {meetingResults.ejected
-                                                ? `${meetingResults.ejectedName || meetingResults.ejected} was ejected.`
+                                                ? `${meetingResults.ejectedName || meetingResults.ejected} was ejected (${meetingResults.ejectedRole || 'Crewmate'}) with ${meetingResults.ejectedVotes} ${meetingResults.ejectedVotes === 1 ? 'vote' : 'votes'}.`
                                                 : 'No one was ejected (tie or skipped).'}
                                         </Alert>
                                     )}

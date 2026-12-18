@@ -266,7 +266,8 @@ let gameConfig = {
 	// Delay between automatic completion of tasks belonging to dead crewmates
 	deadTaskCompletionIntervalSeconds: 90,
 	discussionDurationSeconds: 30,
-	votingDurationSeconds: 60
+	votingDurationSeconds: 60,
+	anonymousVoting: true
 };
 let emergencyCooldownEndMs = 0;
 let lastMeetingType = null; // 'emergency' | 'report' | null
@@ -1009,6 +1010,9 @@ io.on('connection', socket => {
 			}
 			if (typeof payload.votingDurationSeconds === 'number' && payload.votingDurationSeconds >= 0) {
 				gameConfig.votingDurationSeconds = payload.votingDurationSeconds;
+			}
+			if (typeof payload.anonymousVoting === 'boolean') {
+				gameConfig.anonymousVoting = payload.anonymousVoting;
 			}
 			if (gameConfig.sabotageMode === 'qr' && gameConfig.sabotageQrCodes.length < 2) {
 				return socket.emit('start-error', { reason: 'invalid-sabotage-qr-config' });
@@ -1768,6 +1772,12 @@ io.on('connection', socket => {
 function getPublicVotingResults(results) {
 	if (!results) return null;
 	const { votes, ...publicResults } = results;
+	if (!gameConfig.anonymousVoting) {
+		publicResults.voteDetails = Object.entries(votes || {}).map(([voter, target]) => ({
+			voterName: playerDirectory[voter]?.name || voter,
+			targetName: target === 'skip' ? 'Skip' : playerDirectory[target]?.name || target
+		}));
+	}
 	return publicResults;
 }
 
@@ -1821,6 +1831,9 @@ function concludeVoting() {
 		votes: meetingVotes,
 		playerNames
 	});
+	meetingResults.ejectedRole = meetingResults.ejected
+		? authToPlayer[meetingResults.ejected]?.role || 'Crewmate'
+		: null;
 
 	if (meetingResults.ejected) {
 		const ejected = meetingResults.ejected;
@@ -2264,6 +2277,8 @@ function loadPersistentState() {
 					!/^\d{4}-\d{2}-\d{2}$/.test(saved.impostorAssignmentCountDate))) ||
 			(saved.gameConfig.deadPlayersCanCompleteTasks !== undefined &&
 				typeof saved.gameConfig.deadPlayersCanCompleteTasks !== 'boolean') ||
+			(saved.gameConfig.anonymousVoting !== undefined &&
+				typeof saved.gameConfig.anonymousVoting !== 'boolean') ||
 			!Array.isArray(saved.gameConfig.tasks) ||
 			!saved.gameConfig.tasks.every(task => typeof task === 'string' || isValidTask(task)) ||
 			!Object.entries(saved.playerDirectory).every(([id, player]) =>
@@ -2343,6 +2358,7 @@ function loadPersistentState() {
 				? gameConfig.sabotageQrCodes.filter(code => typeof code === 'string').map(code => code.trim()).filter(Boolean)
 				: [];
 			gameConfig.deadPlayersCanCompleteTasks = gameConfig.deadPlayersCanCompleteTasks === true;
+			gameConfig.anonymousVoting = gameConfig.anonymousVoting !== false;
 		}
 		if (Array.isArray(saved.taskCollections)) {
 			taskCollections = saved.taskCollections.map(collection => ({

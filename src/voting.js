@@ -39,6 +39,7 @@ function calculateVotingResults({ livingPlayerIds = [], votes = {}, playerNames 
 		votes,
 		ejected,
 		ejectedName,
+		ejectedVotes: ejected ? tallies[ejected] : null,
 		tie: isTie || topCandidate === 'skip' || maxVotes === 0
 	};
 }

@@ -161,7 +161,7 @@ function MeetingOverlay({
             >
               <Typography fontWeight={700}>
                 {results.ejected
-                  ? `${results.ejectedName} was ejected.`
+                  ? `${results.ejectedName} was ejected (${results.ejectedRole || 'Crewmate'}) with ${results.ejectedVotes} ${results.ejectedVotes === 1 ? 'vote' : 'votes'}.`
                   : 'No one was ejected. (Tie or Skipped)'}
               </Typography>
               <Typography variant="body2" sx={{ mt: 0.5, opacity: 0.85 }}>
@@ -173,7 +173,7 @@ function MeetingOverlay({
             <Card elevation={2}>
               <CardContent>
                 <Typography variant="subtitle1" fontWeight={700} gutterBottom>
-                  Anonymous Vote Breakdown
+                  {results.voteDetails ? 'Vote Breakdown' : 'Anonymous Vote Breakdown'}
                 </Typography>
                 <Divider sx={{ mb: 1.5 }} />
                 <Stack spacing={1}>
@@ -210,6 +210,29 @@ function MeetingOverlay({
                       </Box>
                     );
                   })}
+                  {results.ejected && !living.some((candidate) => candidate.id === results.ejected) && (
+                    <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ py: 0.5 }}>
+                      <Typography variant="body2" fontWeight={700}>
+                        {results.ejectedName} 💀
+                      </Typography>
+                      <Chip
+                        size="small"
+                        label={`${results.ejectedVotes} ${results.ejectedVotes === 1 ? 'vote' : 'votes'}`}
+                        color="error"
+                      />
+                    </Stack>
+                  )}
+                  {results.voteDetails && (
+                    <>
+                      <Divider />
+                      <Typography variant="subtitle2" fontWeight={700}>Individual votes</Typography>
+                      {results.voteDetails.map((vote, index) => (
+                        <Typography key={`${vote.voterName}-${index}`} variant="body2" color="text.secondary">
+                          {vote.voterName} → {vote.targetName}
+                        </Typography>
+                      ))}
+                    </>
+                  )}
                 </Stack>
               </CardContent>
             </Card>
