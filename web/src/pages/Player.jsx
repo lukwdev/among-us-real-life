@@ -416,6 +416,8 @@ export default function Player() {
   const [tasks, setTasks] = useState({});
   const hasTabletTask = Object.values(tasks).some((task) => typeof task === 'object' && task?.type === 'digital');
   const [completed, setCompleted] = useState({});
+  const [taskSearch, setTaskSearch] = useState('');
+  const [taskFilter, setTaskFilter] = useState('all');
   const [actionProgress, setActionProgress] = useState({});
   const [actionInputs, setActionInputs] = useState({});
   const [actionErrors, setActionErrors] = useState({});
@@ -806,8 +808,6 @@ export default function Player() {
       setHasVoted(false);
       setSelectedVoteTarget(null);
       setVotingResults(null);
-      setTasks({});
-      setProgress(0);
     });
     socket.on('state', (s) => {
       setMeeting(!!s?.isMeeting);
@@ -1388,8 +1388,36 @@ export default function Player() {
   playerActionsRef.current = { playLoop, playSound, stopAllSounds, stopLoop };
 
   const hasTasks = Object.keys(tasks).length > 0;
+  const filteredTasks = Object.entries(tasks).filter(([taskId, task]) => {
+    const item = typeof task === 'string' ? { label: task, room: '' } : task;
+    const searchText = `${item.label || ''} ${item.room || ''}`.toLowerCase();
+    if (taskSearch.trim() && !searchText.includes(taskSearch.trim().toLowerCase())) return false;
+    if (taskFilter === 'open') return !completed[taskId];
+    if (taskFilter === 'done') return !!completed[taskId];
+    return true;
+  });
+  function switchPlayer() {
+    try {
+      localStorage.removeItem('playerName');
+    } catch (error) {
+      console.warn('Could not clear the saved player name.', error);
+    }
+    socketRef.current?.disconnect();
+    setPlayerName('');
+    setNameInput('');
+    setAuthId('');
+    setTasks({});
+    setCompleted({});
+    setTaskSearch('');
+    setTaskFilter('all');
+    setRole('');
+    setFellowImpostors([]);
+    setIsImpostor(false);
+    setGameActive(false);
+  }
+
   const playerIdentity = (
-    <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ width: '100%', maxWidth: 420, px: 0.5 }}>
+    <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" useFlexGap sx={{ width: '100%', maxWidth: 420, px: 0.5, gap: 0.5 }}>
       <Typography variant="subtitle2" color="text.secondary" sx={{ lineHeight: 1.2 }}>
         {playerName}
       </Typography>
@@ -1408,6 +1436,9 @@ export default function Player() {
       </Tooltip>
       <Button component={RouterLink} to="/how-to-play" size="small" sx={{ minHeight: 32, fontSize: '0.75rem', textTransform: 'none' }}>
         How to play / Spielregeln
+      </Button>
+      <Button size="small" color="inherit" onClick={switchPlayer} sx={{ minHeight: 32, fontSize: '0.75rem', textTransform: 'none' }}>
+        Switch player
       </Button>
     </Stack>
   );
@@ -1514,8 +1545,8 @@ export default function Player() {
         )}
         <Card sx={{ width: '100%', maxWidth: 420 }}>
           <CardContent>
-            <Typography variant="h5" align="center">A GAME IS IN PROGRESS</Typography>
-            <Typography align="center">Please wait until the next round to join.</Typography>
+            <Typography variant="h5" align="center">Getting your round ready</Typography>
+            <Typography align="center">You joined while the round is active. Your crewmate tasks are being assigned.</Typography>
           </CardContent>
         </Card>
         <MeetingOverlay
@@ -1729,9 +1760,39 @@ export default function Player() {
 
       <Card sx={{ width: '100%', maxWidth: 420, textAlign: 'left' }}>
         <CardContent>
-          <Typography variant="h6" gutterBottom>Tasks</Typography>
+          <Stack direction="row" justifyContent="space-between" alignItems="baseline" sx={{ mb: 1 }}>
+            <Typography variant="h6">Tasks</Typography>
+            <Typography variant="caption" color="text.secondary">
+              {Object.values(completed).filter(Boolean).length} / {Object.keys(tasks).length} done
+            </Typography>
+          </Stack>
+          <Stack spacing={1} sx={{ mb: 1 }}>
+            <TextField
+              size="small"
+              label="Search tasks"
+              value={taskSearch}
+              onChange={(event) => setTaskSearch(event.target.value)}
+              fullWidth
+            />
+            <Stack direction="row" spacing={1}>
+              {[
+                ['all', 'All'],
+                ['open', 'Open'],
+                ['done', 'Done']
+              ].map(([value, label]) => (
+                <Button
+                  key={value}
+                  size="small"
+                  variant={taskFilter === value ? 'contained' : 'outlined'}
+                  onClick={() => setTaskFilter(value)}
+                >
+                  {label}
+                </Button>
+              ))}
+            </Stack>
+          </Stack>
           <List>
-            {Object.entries(tasks).map(([taskId, task]) => {
+            {filteredTasks.map(([taskId, task]) => {
               const item = typeof task === 'string' ? { label: task, type: 'manual' } : task;
               const action = actionProgress[taskId] || {
                 completed: 0,
@@ -1824,6 +1885,11 @@ export default function Player() {
               </ListItem>
               );
             })}
+            {filteredTasks.length === 0 && (
+              <Typography variant="body2" color="text.secondary" sx={{ py: 2, textAlign: 'center' }}>
+                No tasks match this view.
+              </Typography>
+            )}
           </List>
         </CardContent>
       </Card>

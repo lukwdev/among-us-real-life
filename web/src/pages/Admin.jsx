@@ -1164,6 +1164,31 @@ export default function Admin() {
                         </Stack>
                     </CardContent>
                 </Card>
+                {gameActive && (
+                    <Card>
+                        <CardContent>
+                            <Typography variant="h6" gutterBottom>Round overview</Typography>
+                            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                                <Chip
+                                    color="success"
+                                    label={`${connectedPlayers.filter((player) => player.connected).length} connected`}
+                                />
+                                <Chip
+                                    color="info"
+                                    label={`${connectedPlayers.filter((player) => player.inGame !== false).length} in round`}
+                                />
+                                <Chip
+                                    color="error"
+                                    label={`${connectedPlayers.filter((player) => player.alive === false).length} eliminated`}
+                                />
+                                <Chip
+                                    color="default"
+                                    label={`${connectedPlayers.filter((player) => player.alive !== false).length} alive`}
+                                />
+                            </Stack>
+                        </CardContent>
+                    </Card>
+                )}
                 {showStart && (
                     <TaskCollectionEditor
                         taskCollections={taskCollections}

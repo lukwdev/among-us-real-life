@@ -12,6 +12,7 @@ function distributeTasks({
 	numTasksPerPlayer = 3,
 	maxPlayersPerTask = 2,
 	taskKey = defaultTaskKey,
+	existingAssignedCountByTask = null,
 	generateTaskId = () => crypto.randomUUID()
 } = {}) {
 	if (!Array.isArray(playerAuths) || playerAuths.length === 0 || !Array.isArray(tasksPool) || tasksPool.length === 0) {
@@ -24,8 +25,17 @@ function distributeTasks({
 	const tasksPerPlayer = Math.min(desiredTaskCount, Math.max(1, tasksPool.length));
 
 	const assignedCountByTask = Object.create(null);
+	if (existingAssignedCountByTask && typeof existingAssignedCountByTask === 'object') {
+		for (const t of tasksPool) {
+			const key = taskKey(t);
+			assignedCountByTask[key] = Math.max(0, Number(existingAssignedCountByTask[key] || 0));
+		}
+	}
 	for (const t of tasksPool) {
-		assignedCountByTask[taskKey(t)] = 0;
+		const key = taskKey(t);
+		if (!Object.prototype.hasOwnProperty.call(assignedCountByTask, key)) {
+			assignedCountByTask[key] = 0;
+		}
 	}
 
 	const playerTaskLabels = Object.create(null);

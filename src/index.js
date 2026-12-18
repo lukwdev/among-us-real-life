@@ -524,7 +524,9 @@ io.on('connection', socket => {
 			attempts: 0
 		});
 		stationChallenges.set(socket.id, challenges);
-		const { solution, expiresAt, ...publicChallenge } = challenge;
+		const publicChallenge = { ...challenge };
+		delete publicChallenge.solution;
+		delete publicChallenge.expiresAt;
 		reply({ ok: true, challenge: publicChallenge });
 	});
 
@@ -721,6 +723,9 @@ io.on('connection', socket => {
 
 		socket.data.playerId = playerKey;
 		socketIdToAuth[socket.id] = playerKey;
+		if (isGameActive) {
+			assignLatePlayerToRound(playerKey);
+		}
 		reply({
 			ok: true,
 			id: playerKey,
@@ -936,7 +941,7 @@ io.on('connection', socket => {
 	});
 
 	// Rehydration: client asks who am I with its auth
-	socket.on('whoami', (payload) => {
+	socket.on('whoami', () => {
 		const playerId = socket.data.playerId;
 		if (playerId) sendPlayerSnapshot(socket, playerId);
 	});
@@ -1031,7 +1036,7 @@ io.on('connection', socket => {
 		console.log('[start-game] config', gameConfig);
 		// Get player sockets
 		const players = [];
-		for (const [_, socket] of io.of('/').sockets) {
+		for (const socket of io.of('/').sockets.values()) {
 			if (socket.handshake.query.role === 'PLAYER' && socket.data.playerId) {
 				players.push(socket);
 			}
@@ -2588,6 +2593,58 @@ function isValidPushSubscription(subscription) {
 	} catch {
 		return false;
 	}
+}
+
+function assignLatePlayerToRound(playerId) {
+	if (!isGameActive || authToPlayer[playerId]?.tasks) return false;
+
+	const tasksPool = Array.isArray(gameConfig.tasks)
+		? gameConfig.tasks.map(normalizeTask)
+		: [];
+	if (tasksPool.length === 0) return false;
+
+	const existingAssignedCountByTask = Object.create(null);
+	for (const info of Object.values(authToPlayer)) {
+		for (const task of Object.values(info.tasks || {})) {
+			const key = taskKey(task);
+			existingAssignedCountByTask[key] = (existingAssignedCountByTask[key] || 0) + 1;
+		}
+	}
+
+	const distribution = distributeTasks({
+		playerAuths: [playerId],
+		tasksPool,
+		impostorAuths: new Set(),
+		numTasksPerPlayer: gameConfig.numTasksPerPlayer || DEFAULT_TASKS_PER_PLAYER,
+		maxPlayersPerTask: gameConfig.maxPlayersPerTask,
+		taskKey,
+		existingAssignedCountByTask
+	});
+	const tasks = distribution.playerTasks[playerId] || {};
+	if (Object.keys(tasks).length === 0) return false;
+
+	authToPlayer[playerId] = {
+		role: 'Crewmate',
+		tasks
+	};
+	for (const taskId of Object.keys(tasks)) {
+		taskProgress[taskId] = false;
+	}
+	if (!taskActivityByAuth[playerId]) taskActivityByAuth[playerId] = Object.create(null);
+
+	appendGameLog(
+		'late-player',
+		`${playerDirectory[playerId]?.name || playerId} joined the active round as a crewmate`,
+		{ playerId }
+	);
+	emitTaskProgress();
+	schedulePersist();
+	broadcastGamemasterUpdate();
+	console.log('[late-player-assigned]', {
+		playerId,
+		taskCount: Object.keys(tasks).length
+	});
+	return true;
 }
 
 // Compute completion snapshot for a specific player auth

@@ -121,7 +121,11 @@ export default function Gamemaster() {
                     <Typography variant="h4">Gamemaster Panel</Typography>
                     <Typography color="text.secondary">Live locations based on recently completed tasks</Typography>
                 </Box>
-                <Chip color={connected ? 'success' : 'warning'} label={connected ? 'Live Connected' : 'Connecting...'} />
+                <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="center">
+                    <Chip color="primary" label={`${snapshot.players.filter((player) => player.alive !== false).length} alive`} />
+                    <Chip color="error" label={`${snapshot.players.filter((player) => player.alive === false).length} eliminated`} />
+                    <Chip color={connected ? 'success' : 'warning'} label={connected ? 'Live Connected' : 'Connecting...'} />
+                </Stack>
             </Stack>
             {!connected && <Alert severity="warning">Connection to the game server is lost.</Alert>}
             <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 1.5fr) minmax(320px, 0.8fr)' }, gap: 2, alignItems: 'start' }}>

@@ -95,3 +95,34 @@ test('gracefully handles empty playerAuths or tasksPool', () => {
 	const result2 = distributeTasks({ playerAuths: ['p1'], tasksPool: [] });
 	assert.deepEqual(result2.playerTasks, {});
 });
+
+test('can add a late player while preserving existing task assignments', () => {
+	const tasksPool = [
+		{ id: 't1', label: 'Task 1', room: '', type: 'manual' },
+		{ id: 't2', label: 'Task 2', room: '', type: 'manual' },
+		{ id: 't3', label: 'Task 3', room: '', type: 'manual' }
+	];
+
+	const initial = distributeTasks({
+		playerAuths: ['existing'],
+		tasksPool,
+		numTasksPerPlayer: 2,
+		maxPlayersPerTask: 2
+	});
+	const existingCounts = Object.create(null);
+	for (const task of Object.values(initial.playerTasks.existing)) {
+		existingCounts[task.id] = (existingCounts[task.id] || 0) + 1;
+	}
+
+	const late = distributeTasks({
+		playerAuths: ['late'],
+		tasksPool,
+		impostorAuths: new Set(),
+		numTasksPerPlayer: 2,
+		maxPlayersPerTask: 2,
+		existingAssignedCountByTask: existingCounts
+	});
+
+	assert.equal(Object.keys(late.playerTasks.late).length, 2);
+	assert.equal(new Set(Object.values(late.playerTasks.late).map(task => task.id)).size, 2);
+});
